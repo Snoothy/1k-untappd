@@ -1,6 +1,6 @@
 # Supernova — Road to 1k
 
-An Astro site tracking Snoothy’s road to **1,000 unique beers**, designed for a projector. Supernova’s animated corona, orbital sparks, travelling flares and milestone celebration run locally in Canvas; no external fonts, images or animation services are needed.
+An Astro site tracking Snoothy’s road to **1,000 unique beers**, designed for a projector. A solar eclipse frames the live count. At the milestone, the corona turns blue and gold, a crown appears and a thousand sparks scatter across the sky.
 
 ## Run locally
 
@@ -8,6 +8,8 @@ An Astro site tracking Snoothy’s road to **1,000 unique beers**, designed for 
 npm ci
 npm run dev
 ```
+
+Open `/1k-untappd/` on the local server. The live API allows the GitHub Pages origin. A local preview may show the build snapshot or **DEMO DATA**. The browser tests supply controlled updates and check the real API separately from the Pages origin.
 
 ## Projector controls
 
@@ -18,15 +20,23 @@ npm run dev
 - **Tap the number 10 times** — replay the star flight and explosion without changing the count or progress. Enter/Space on the focused number also counts as a tap.
 - **Escape** — leave browser full screen.
 
-The production page fills the screen without a control footer. Use the keyboard shortcuts above to operate the projector. Reduced-motion preferences start the scene paused, and finale previews show the completed state immediately.
+The header also has pause and full-screen buttons where supported. Space activates a focused button. Move focus off the button to run the finale shortcut. Reduced-motion preferences start the scene paused and show the completed preview immediately.
 
 A preview is explicitly labelled **FINALE PREVIEW**. It does not modify data. Leaving the preview restores the most recently received real snapshot, including counts above the goal.
+
+At **997**, **998** and **999**, more embers gather around the eclipse and orbit faster between updates. Each step begins when the displayed count changes. The embers hold still when motion is paused and give way to the finale at **1,000**.
 
 Each confirmed increase launches a bright star from the solar corona. It curves outward, leaves a gold-and-white trail, then accelerates into the middle of the counter. The number advances on impact, with a white-hot pulse, expanding shockwaves and a shower of sparks. Reaching the goal starts the full finale at that same impact. Press **Space** to see the sequence in the finale preview.
 
 The flight lasts 2.2 seconds. New snapshots received in flight are combined into the latest confirmed value; identical readings never replay it. Corrections and recovery from demo data apply directly. Paused or reduced-motion displays update immediately, and pausing in flight settles on the latest real count.
 
 The ten-tap replay is purely visual. Its tap counter resets after triggering, and a replay requested during another animation waits its turn. It respects paused and reduced-motion settings.
+
+## Rendering
+
+Astro renders the initial number and labels as HTML. The eclipse, remnant, moons and sky use original procedural WebP textures in `src/assets/`. The dark disk fills the middle half of the square eclipse texture. The counter and texture share the same CSS diameter, and the Canvas renderer measures the counter container on resize to keep impacts centered.
+
+The transparent canvas draws only the moving light, plasma, sparks and fireworks. It caps its pixel budget at 1080p. Text stays at the display’s native resolution. Both fonts are served locally under the SIL Open Font License. See [Urbanist](public/licenses/urbanist-LICENSE.txt) and [Space Grotesk](public/licenses/space-grotesk-LICENSE.txt).
 
 ## Progress data
 
@@ -52,7 +62,7 @@ npm run test:e2e
 
 `build:static` uses the checked-in snapshot, making validation independent of Untappd availability. `npm run build` refreshes Untappd data, checks the project and builds it. `npm run preview` serves the build locally.
 
-Pull requests run type checks, data tests, the static build and Chromium checks for data refresh, finale restoration, full screen, mobile layout and reduced motion. The browser job uploads screenshots and failure traces as an artifact.
+Pull requests run type checks, data tests, the static build and Chromium checks for data refresh, finale restoration, full screen, touch controls, layout at phone and projector sizes, and reduced motion. The browser job uploads screenshots and failure traces as an artifact.
 
 ## Deployment
 

@@ -41,6 +41,8 @@ export function mountSupernova(root: HTMLElement): void {
     updated = required<HTMLTimeElement>(".sn-updated");
   const announcement = required(".sn-announcement"),
     status = required(".sn-status");
+  const motion = required<HTMLButtonElement>(".sn-motion");
+  const screen = required<HTMLButtonElement>(".sn-screen");
   const renderer = createSupernovaRenderer(canvas);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController(),
@@ -54,11 +56,12 @@ export function mountSupernova(root: HTMLElement): void {
       !reduced.matches
         ? 8.5
         : (null as number | null),
-    preview: false,
+    preview: null as { liveCount: number } | null,
     count: progress.current,
     flare: null as number | null,
     increment: null as CounterIncrement | null,
-    impactPoint: null as [number, number] | null,
+    approachingGoal: false,
+    buildup: 0,
     dirty: true,
   };
   let pendingIncrement: { value: number; committed: boolean } | null = null;
@@ -80,6 +83,9 @@ export function mountSupernova(root: HTMLElement): void {
   function setCount(value: number) {
     state.count = value;
     const view = progressView(progress, value);
+    // Stay on the displayed step until the incoming star actually lands.
+    state.buildup = (state.preview || isConfirmed(progress)) && view.remaining > 0 && view.remaining <= 3
+      ? 4 - view.remaining : 0;
     count.textContent = view.current;
     count.setAttribute("aria-label", `${view.description}. Activate 10 times to replay the starburst.`);
     fill.style.width = `${view.percentage}%`;
@@ -88,33 +94,16 @@ export function mountSupernova(root: HTMLElement): void {
     track.setAttribute("aria-valuetext", view.description);
     required(".sn-complete").textContent = view.percentLabel;
     required(".sn-remaining").textContent = view.remainingLabel;
-    required(".sn-eyebrow").textContent = view.complete
-      ? "A LEGEND IS BORN."
-      : value === progress.target - 1
-        ? "ONE. MORE. STORY."
-        : "THE JOURNEY SO FAR";
-    required(".sn-unit").textContent = view.complete
-      ? `${view.target} UNIQUE BEERS REACHED`
-      : `OF ${view.target} UNIQUE BEERS`;
-    required(".sn-title-first").textContent = view.complete
-      ? "LEGEND."
-      : "THE ROAD";
-    required(".sn-title-last").textContent = view.complete
-      ? "UNLOCKED."
-      : "TO LEGEND.";
-    required(".sn-poem").textContent =
-      `${progress.target === 1000 ? "A thousand beers." : `${view.target} unique beers.`}\n${view.complete ? "An unforgettable journey." : "A story worth telling."}`;
-    required(".sn-target-label").textContent = `ROAD TO ${view.target}`;
+    count.style.setProperty("--characters", String(view.current.length));
+    required("#progress-title").textContent = view.title;
     required(".sn-name").textContent = progress.displayName;
-    required(".sn-seal").textContent = progress.displayName
-      .slice(0, 1)
-      .toUpperCase();
     const profile = required<HTMLAnchorElement>(".sn-brand");
     profile.href = `https://untappd.com/user/${encodeURIComponent(progress.username)}`;
     profile.setAttribute(
       "aria-label",
       `Open ${progress.displayName} on Untappd`,
     );
+    root.dataset.connection = state.preview ? "preview" : isConfirmed(progress) ? connection : "demo";
     source.textContent = state.preview ? "FINALE PREVIEW"
       : !isConfirmed(progress) ? view.sourceLabel
       : connection === "live" ? "LIVE UPDATES"
@@ -122,9 +111,10 @@ export function mountSupernova(root: HTMLElement): void {
       : connection === "retrying" ? "RECONNECTING"
       : view.sourceLabel;
     updated.textContent = state.preview
-      ? "Simulation · press Space to return"
+      ? "Press Space to return"
       : view.updatedLabel;
-    updated.dateTime = state.preview ? "" : progress.updatedAt;
+    if (state.preview || !progress.updatedAt) updated.removeAttribute("datetime");
+    else updated.dateTime = progress.updatedAt;
     root.classList.toggle("sn-completed", view.complete);
     invalidate();
   }
@@ -134,6 +124,7 @@ export function mountSupernova(root: HTMLElement): void {
       applyLiveCount(progress.current);
     }
     root.classList.toggle("sn-paused", state.paused);
+    setAction(motion, state.paused ? "Resume motion" : "Pause motion", "P");
     last = performance.now();
     accumulator = 0;
     if (!state.paused) startQueuedReplay();
@@ -153,12 +144,23 @@ export function mountSupernova(root: HTMLElement): void {
     pendingIncrement = null;
     state.increment = null;
   }
-  function applyLiveCount(value: number) {
-    const previous = state.count;
+  function applyLiveCount(value: number, beforePreview?: number) {
+    // The simulated counter can already show the goal when the real count crosses it.
+    const previous = beforePreview ?? state.count;
+    if (value < progress.target) state.finale = null;
     setCount(value);
-    if (value > previous && isConfirmed(progress)) {
-      const crossedGoal = previous < progress.target && value >= progress.target;
-      if (crossedGoal) state.finale = state.paused || !renderer ? 11 : 8.5;
+    const increased = value > previous && isConfirmed(progress);
+    const crossedGoal = increased && previous < progress.target && value >= progress.target;
+    if (crossedGoal && renderer && !state.paused && !reduced.matches) {
+      state.finale = 8.5;
+      // Returning must show the latest value immediately, so start at impact.
+      if (beforePreview !== undefined) {
+        state.increment = { age: INCREMENT_IMPACT, angle: -0.55 + state.time * 0.072 };
+      }
+    }
+    if (beforePreview !== undefined && !crossedGoal) {
+      announcement.textContent = `Returned to progress: ${progressView(progress).description}.`;
+    } else if (increased) {
       announcement.textContent = `${progressView(progress, value).description}.${crossedGoal ? " Legend unlocked." : ""}`;
     }
   }
@@ -178,14 +180,14 @@ export function mountSupernova(root: HTMLElement): void {
   function finale() {
     cancelIncrement();
     if (state.preview) {
-      state.preview = false;
+      const { liveCount } = state.preview;
+      state.preview = null;
       state.finale = null;
       state.flare = null;
-      setCount(progress.current);
-      announcement.textContent = `Returned to progress: ${progressView(progress).description}.`;
+      applyLiveCount(progress.current, liveCount);
       startQueuedReplay();
     } else {
-      state.preview = true;
+      state.preview = { liveCount: state.count };
       state.finale = state.paused || !renderer ? 11 : 0;
       setCount(previewCount(progress.target, state.finale));
       announcement.textContent =
@@ -194,6 +196,14 @@ export function mountSupernova(root: HTMLElement): void {
           : "Finale preview. The final three beers.";
     }
     invalidate();
+  }
+  function setAction(button: HTMLButtonElement, action: string, key: string) {
+    button.setAttribute("aria-label", action);
+    button.title = `${action} (${key})`;
+  }
+  function syncScreen() {
+    screen.hidden = !document.fullscreenEnabled;
+    setAction(screen, document.fullscreenElement === root ? "Exit full screen" : "Enter full screen", "F");
   }
   async function fullscreen() {
     status.textContent = "";
@@ -256,12 +266,9 @@ export function mountSupernova(root: HTMLElement): void {
           }
         }
       }
+      state.approachingGoal = state.count < progress.target &&
+        (state.preview ? state.count === progress.target - 1 : progress.current >= progress.target);
       renderer?.draw(state);
-      const hit =
-        state.finale !== null && state.finale >= 8.5
-          ? Math.exp(-(state.finale - 8.5) * 0.85)
-          : 0;
-      core.style.transform = `scale(${(1 + hit * 0.035).toFixed(4)})`;
       const age = state.increment?.age;
       const impactAge = age === undefined ? -1 : age - INCREMENT_IMPACT;
       const pulse = impactAge >= 0
@@ -269,10 +276,11 @@ export function mountSupernova(root: HTMLElement): void {
       const anticipation = age !== undefined && impactAge < 0
         ? Math.max(0, (age - 1.65) / (INCREMENT_IMPACT - 1.65)) : 0;
       count.style.setProperty("--sn-count-scale", (1 + pulse * 0.145 - anticipation * 0.025).toFixed(4));
-      count.style.setProperty("--sn-count-heat", (1 + pulse * 0.85 + anticipation * 0.1).toFixed(3));
-      count.style.setProperty("--sn-count-glow", `${22 + pulse * 42}px`);
-      if (age === undefined) delete root.dataset.incrementPhase;
-      else root.dataset.incrementPhase = age < 0.94 ? "outbound" : impactAge < 0 ? "return" : "impact";
+      const phase = age === undefined ? undefined : age < 0.94 ? "outbound" : impactAge < 0 ? "return" : "impact";
+      if (phase !== root.dataset.incrementPhase) {
+        if (phase) root.dataset.incrementPhase = phase;
+        else delete root.dataset.incrementPhase;
+      }
       state.dirty = false;
       accumulator = 0;
     }
@@ -308,12 +316,18 @@ export function mountSupernova(root: HTMLElement): void {
   });
   const observer = new ResizeObserver(() => {
     const rect = stage.getBoundingClientRect();
-    const number = count.getBoundingClientRect();
-    state.impactPoint = [number.left - rect.left + number.width / 2, number.top - rect.top + number.height / 2];
-    renderer?.resize(rect.width, rect.height);
+    // The disk is centered on the counter. Use its untransformed layout size
+    // so resizing mid-impact cannot permanently offset the flight path.
+    renderer?.resize(rect.width, rect.height, core.offsetLeft, core.offsetTop, core.offsetWidth / 2);
     invalidate();
   });
   observer.observe(stage);
+  observer.observe(core);
+  syncScreen();
+  motion.hidden = !renderer;
+  motion.addEventListener("click", pause, options);
+  screen.addEventListener("click", fullscreen, options);
+  document.addEventListener("fullscreenchange", syncScreen, options);
   count.addEventListener("click", () => {
     counterTaps++;
     if (counterTaps < 10) return;
@@ -341,17 +355,17 @@ export function mountSupernova(root: HTMLElement): void {
       )
         return;
       const target = event.target;
-      const onCounter = target instanceof Node && count.contains(target);
+      const onButton = target instanceof Element && !!target.closest("button");
       if (
         target instanceof Element &&
         target.closest(
-          'input,textarea,select,[contenteditable="true"],button,a',
-        ) && !onCounter &&
+          'input,textarea,select,[contenteditable="true"],a',
+        ) &&
         document.fullscreenElement !== root
       )
         return;
-      // Space activates the focused counter button; other projector keys still work.
-      if (onCounter && event.code === "Space") return;
+      // Native Space activates the focused button. Projector keys still work.
+      if (onButton && event.code === "Space") return;
       const key = event.key.toLowerCase();
       if (key === "f") {
         event.preventDefault();

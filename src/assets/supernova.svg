@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" fill="#ffcb78">
+  <circle cx="28" cy="28" r="20.5" stroke="#ffcb78" stroke-width="1.6" fill="none" stroke-dasharray="22.2 10" transform="rotate(14 28 28)"/>
+  <path d="M28 0 31.8 20 41.6 14.4 36 24.2 56 28 36 31.8 41.6 41.6 31.8 36 28 56 24.2 36 14.4 41.6 20 31.8 0 28 20 24.2 14.4 14.4 24.2 20Z"/>
+  <path d="m28 20 2.2 5.8L36 28l-5.8 2.2L28 36l-2.2-5.8L20 28l5.8-2.2Z" fill="#fff9da"/>
+</svg>

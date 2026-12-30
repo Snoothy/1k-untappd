@@ -115,6 +115,83 @@ test("refreshes immediately and every 30 seconds, restoring the latest real coun
   await expect(page.locator(".sn-count")).toHaveText("1,043");
 });
 
+for (const motion of ["no-preference", "reduce"] as const) {
+  test(`a live goal crossed during finale preview is honored once on return (${motion})`, async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.emulateMedia({ reducedMotion: motion });
+    let response = { ...data, current: 999, updatedAt: "2026-10-05T18:30:00Z" };
+    await page.unroute(liveUrl);
+    await page.route(liveUrl, route => route.fulfill({ json: response }));
+    await page.clock.install({ time: new Date("2026-10-05T18:29:00Z") });
+    await page.clock.pauseAt(new Date("2026-10-05T18:30:00Z"));
+    await loaded(page);
+    await page.clock.runFor(100);
+    const root = page.locator("#supernova");
+    const counter = page.locator(".sn-count");
+    const source = page.locator(".sn-demo");
+    const bar = page.getByRole("progressbar");
+    await expect(counter).toHaveText("999");
+    await expect(source).toHaveText("LIVE UPDATES");
+
+    await page.keyboard.press("Space");
+    // Let the simulated count reach its goal and finish its own impact first.
+    await page.clock.runFor(11_200);
+    await expect(counter).toHaveText("1,000");
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    response = { ...response, current: 1001, updatedAt: "2026-10-05T18:30:30Z" };
+    const incoming = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(19_000);
+    await (await incoming).finished();
+    await page.clock.runFor(100);
+    await expect(source).toHaveText("FINALE PREVIEW");
+    await expect(counter).toHaveText("1,000");
+
+    // Only the finale draws a hollow radial gradient for the blast front.
+    // Observe it separately from the ordinary counter pulse, after preview has settled.
+    const blast = await page.locator(".sn-canvas").evaluateHandle((canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext("2d")!;
+      const gradient = ctx.createRadialGradient.bind(ctx);
+      const frames = { drawn: 0 };
+      ctx.createRadialGradient = (...args) => {
+        if (args[2] > 0) frames.drawn++;
+        return gradient(...args);
+      };
+      return frames;
+    });
+    await page.keyboard.press("Space");
+    await page.clock.runFor(80);
+    await expect(source).toHaveText("LIVE UPDATES");
+    await expect(counter).toHaveText("1,001");
+    await expect(root).toHaveClass(/sn-completed/);
+    await expect(bar).toHaveAttribute("aria-valuenow", "1000");
+    await expect(bar).toHaveAttribute("aria-valuetext", "1,001 of 1,000 unique beers");
+    expect(await root.getAttribute("data-increment-phase")).toBe(motion === "reduce" ? null : "impact");
+    expect(await blast.evaluate(frames => frames.drawn > 0)).toBe(motion === "no-preference");
+    await expect(page.locator(".sn-announcement")).toContainText("Legend unlocked.");
+    if (motion === "reduce") await expect(root).toHaveClass(/sn-paused/);
+    const still = motion === "reduce" ? await page.screenshot() : null;
+    await page.clock.runFor(2_600);
+    if (still) expect((await page.screenshot()).equals(still)).toBe(true);
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    const settledFrames = await blast.evaluate(frames => frames.drawn);
+    if (motion === "reduce") expect(settledFrames).toBe(0);
+
+    // An identical poll and another visit to preview must not replay the real finale.
+    const duplicate = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(30_100);
+    await (await duplicate).finished();
+    await page.clock.runFor(100);
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await expect(counter).toHaveText("1,001");
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    expect(await blast.evaluate(frames => frames.drawn)).toBe(settledFrames);
+    await expect(page.locator(".sn-announcement")).not.toContainText("Legend unlocked.");
+  });
+}
+
 test("backs off after failures and pauses while offline or hidden", async ({ page, context }) => {
   let requests = 0;
   let fail = false;
@@ -164,6 +241,83 @@ test("backs off after failures and pauses while offline or hidden", async ({ pag
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => requests).toBe(beforeHidden + 1);
+});
+
+test("the idle particle field builds for the last three counts and clears at the goal", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  const start = Date.parse("2026-10-05T18:30:00Z");
+  let current = 996;
+  await page.unroute(liveUrl);
+  await page.route(liveUrl, route => route.fulfill({
+    json: { ...data, current, updatedAt: new Date(start + (current - 996) * 30_000).toISOString() },
+  }));
+  await page.clock.install({ time: new Date(start - 60_000) });
+  await page.clock.pauseAt(new Date(start));
+  await loaded(page);
+  await page.clock.runFor(100);
+  const root = page.locator("#supernova");
+  const counter = page.locator(".sn-count");
+  const canvas = page.locator(".sn-canvas");
+  // Measure visible Canvas pixels outside the limb, excluding the two bright contacts.
+  const density = () => canvas.evaluate((canvas: HTMLCanvasElement) => {
+    const core = document.querySelector<HTMLElement>(".sn-core")!;
+    const { width, height } = canvas;
+    const cx = core.offsetLeft, cy = core.offsetTop;
+    const innerRadius = core.offsetWidth * .55;
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
+    let lit = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] > 70 &&
+            (x - cx) ** 2 + (y - cy) ** 2 > innerRadius ** 2) lit++;
+      }
+    }
+    return lit;
+  });
+  await expect(counter).toHaveText("996");
+  const baseline = await density();
+  let previous = baseline;
+  for (current = 997; current <= 1000; current++) {
+    const incoming = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(30_100);
+    await (await incoming).finished();
+    await page.clock.runFor(100);
+    await expect(counter).toHaveText(String(current - 1));
+    await expect(root).not.toHaveClass(/sn-completed/);
+    // Advance in bounded steps so both the flight and its transient glow have ended.
+    const steps = current === 1000 ? 160 : 51;
+    for (let i = 0; i < steps; i++) await page.clock.fastForward(100);
+    await expect(counter).toHaveText(current.toLocaleString("en-US"));
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String(current));
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    if (current === 1000) {
+      await expect(root).toHaveClass(/sn-completed/);
+      expect(await density()).toBeLessThan(baseline * 1.3);
+      break;
+    }
+    await expect(root).not.toHaveClass(/sn-completed/);
+    const idle = await density();
+    await page.clock.runFor(600);
+    expect(Math.min(idle, await density()), `steady sparks at ${current}`).toBeGreaterThan(previous * 1.15);
+    previous = idle;
+    if (current === 999) {
+      await page.keyboard.press("Space");
+      await page.clock.runFor(100);
+      await expect(counter).toHaveText("997");
+      expect(await density()).toBeLessThan(idle * .7);
+      await page.keyboard.press("Space");
+      await page.clock.runFor(100);
+      await expect(counter).toHaveText("999");
+      expect(await density()).toBeGreaterThan(idle * .8);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(root).toHaveClass(/sn-paused/);
+      const still = await page.screenshot();
+      await page.clock.runFor(900);
+      expect((await page.screenshot()).equals(still)).toBe(true);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await expect(root).not.toHaveClass(/sn-paused/);
+    }
+  }
 });
 
 test("a live increment flies out, returns, and changes the number on impact", async ({ page }) => {
@@ -286,6 +440,66 @@ test("fits a mobile screen and honors reduced motion", async ({ page }) => {
   await page.screenshot({
     path: "test-results/supernova-mobile.png",
     fullPage: true,
+  });
+});
+
+test("keeps the counter and labels clear of the rim across screen sizes", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.unroute(liveUrl);
+  await page.route(liveUrl, route => route.fulfill({
+    json: { ...data, current: 999, updatedAt: new Date().toISOString() },
+  }));
+  await loaded(page);
+  await expect(page.locator(".sn-demo")).toHaveText("LIVE UPDATES");
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[1920, 1080], [1024, 768], [390, 844], [320, 568], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    for (const value of ["999", "1,000"]) {
+      await expect(page.locator(".sn-count")).toHaveText(value);
+      const layout = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const core = box(".sn-core");
+        const centerX = core.left + core.width / 2, centerY = core.top + core.height / 2;
+        const withinDisk = [".sn-count", "#progress-title", ".sn-unit"].every(selector => {
+          const rect = box(selector);
+          const dx = Math.max(rect.right - centerX, centerX - rect.left);
+          const dy = Math.max(rect.bottom - centerY, centerY - rect.top);
+          return Math.hypot(dx, dy) < core.width / 2;
+        });
+        return {
+          withinDisk,
+          unclipped: document.documentElement.scrollWidth === innerWidth &&
+            document.documentElement.scrollHeight === innerHeight,
+          footerClear: core.bottom < box(".sn-progress").top,
+          labelsClear: box("#progress-title").bottom < box(".sn-count").top &&
+            box(".sn-count").bottom < box(".sn-unit").top,
+        };
+      });
+      expect(layout, `${value} at ${width}×${height}`).toEqual({
+        withinDisk: true, unclipped: true, footerClear: true, labelsClear: true,
+      });
+      await page.keyboard.press("Space");
+    }
+  }
+});
+
+test.describe("touch projector controls", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("pauses, resumes and toggles full screen without changing the count", async ({ page }) => {
+    await loaded(page);
+    const count = await page.locator(".sn-count").innerText();
+    await page.getByRole("button", { name: "Pause motion" }).tap();
+    await expect(page.locator("#supernova")).toHaveClass(/sn-paused/);
+    await page.getByRole("button", { name: "Resume motion" }).tap();
+    await expect(page.locator("#supernova")).not.toHaveClass(/sn-paused/);
+    await page.getByRole("button", { name: "Enter full screen" }).tap();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("supernova");
+    await page.getByRole("button", { name: "Exit full screen" }).tap();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await expect(page.locator(".sn-count")).toHaveText(count);
+    await expect(page.locator("#supernova")).not.toHaveAttribute("data-increment-phase");
+    await expect(page.getByRole("link", { name: "Open Snoothy on Untappd" }))
+      .toHaveAttribute("href", "https://untappd.com/user/Snoothy");
   });
 });
 
