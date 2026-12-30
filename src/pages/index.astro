@@ -1,6 +1,9 @@
 ---
 import BeerProgress from '../components/BeerProgress.astro';
 import progress from '../data/progress.json';
+import star from '../assets/supernova.svg?url';
+import counterFace from '../assets/fonts/urbanist.woff2?url';
+import eclipse from '../assets/eclipse.webp?url';
 import '../styles/global.css';
 ---
 
@@ -10,6 +13,9 @@ import '../styles/global.css';
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Snoothy’s road to 1,000 unique beers, brought to life by Supernova." />
     <meta name="theme-color" content="#05080d" />
+    <link rel="icon" type="image/svg+xml" href={star} />
+    <link rel="preload" as="font" href={counterFace} type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" as="image" href={eclipse} />
     <title>Supernova — Road to 1,000 Unique Beers</title>
   </head>
   <body>

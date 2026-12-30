@@ -18,6 +18,7 @@ const snapshot = normalizeProgress({
 test("preserves a real count and distinguishes its source from placeholder data", () => {
   const view = progressView(snapshot);
   assert.equal(view.current, "987");
+  assert.equal(view.title, "ROAD TO 1,000");
   assert.equal(view.remaining, 13);
   assert.equal(view.sourceLabel, "UNTAPPD SNAPSHOT");
   assert.equal(view.percentLabel, "98.7% COMPLETE");
@@ -43,6 +44,8 @@ test("rejects malformed values without inventing replacement progress", () => {
 test("counts beyond the goal stay intact while the progress bar stays valid", () => {
   const view = progressView({ ...snapshot, current: 1043 });
   assert.equal(view.current, "1,043");
+  assert.equal(view.title, "LEGEND UNLOCKED");
+  assert.equal(view.remainingLabel, "GOAL REACHED");
   assert.equal(view.progressValue, 1000);
   assert.equal(view.percentage, 100);
   assert.equal(view.remaining, 0);

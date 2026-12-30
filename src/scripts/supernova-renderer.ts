@@ -11,7 +11,7 @@ export interface SupernovaFrame {
   finale: number | null;
   flare: number | null;
   increment: CounterIncrement | null;
-  impactPoint: [number, number] | null;
+  approachingGoal: boolean;
 }
 
 export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
@@ -33,48 +33,233 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const stars = Array.from({ length: 420 }, () => ({
-    x: rand(),
-    y: rand(),
-    r: 0.25 + rand() * 1.25,
-    p: rand() * TAU,
-    s: rand(),
+  // The sky and solar textures are static WebPs. Only the moving light,
+  // gas and ejecta need drawing each frame. Coordinates come from .sn-core.
+  const stars = Array.from({ length: 310 }, () => ({
+    u: rand(), v: rand(), phase: rand() * TAU, size: .3 + rand() ** 5 * 1.7,
   }));
-  const orbitals = Array.from({ length: 720 }, () => ({
-    a: rand() * TAU,
-    r: 1.23 + rand() * 1.3,
-    p: rand() * TAU,
-    v: 0.5 + rand(),
-    s: 0.25 + rand() * 1.8,
-    band: rand(),
+  const sparks = Array.from({ length: 480 }, () => ({
+    angle: rand() * TAU, phase: rand(), speed: .4 + 1.5 * rand(), depth: rand(),
   }));
-  const sparks = Array.from({ length: 290 }, () => ({
-    a: rand() * TAU,
-    z: rand(),
-    p: rand() * TAU,
-    v: 0.4 + rand() * 1.3,
+  const debris = Array.from({ length: 1000 }, () => ({
+    a: rand() * TAU, v: .25 + rand() * 1.6, p: rand() * TAU,
+    s: .25 + rand() * 1.7, drag: .13 + rand() * .18,
   }));
-  const debris = Array.from({ length: 360 }, () => ({
-    a: rand() * TAU,
-    v: 0.25 + rand() * 1.6,
-    p: rand() * TAU,
-    s: 0.25 + rand() * 1.7,
-    drag: 0.13 + rand() * 0.18,
-  }));
-  let w = 0,
-    h = 0;
-  function resize(
-    width: number,
-    height: number,
-    pixelRatio = window.devicePixelRatio || 1,
-  ) {
+  let w = 0, h = 0, cx = 0, cy = 0, r = 0;
+  function resize(width: number, height: number, x: number, y: number, radius: number) {
     if (width <= 0 || height <= 0) return;
     w = width;
     h = height;
-    const dpr = Math.min(pixelRatio, 1.5, 2240 / w);
+    cx = x;
+    cy = y;
+    r = radius;
+    // Keep the DOM numerals at native resolution even on 4K projectors.
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt((1920 * 1080) / (w * h)));
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = "round";
+  }
+
+  // Reuse the same diffraction pattern for distant stars and the solar flares.
+  // Its centre is white hot, with amber falloff and an anamorphic streak.
+  const light = document.createElement("canvas");
+  light.width = 1024;
+  light.height = 300;
+  const optics = light.getContext("2d")!;
+  optics.translate(512, 150);
+  function beam(width: number, height: number, color: string) {
+    optics.save();
+    optics.scale(width, height);
+    const gradient = optics.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, color.slice(0, 7) + "00");
+    optics.fillStyle = gradient;
+    optics.fillRect(-1, -1, 2, 2);
+    optics.restore();
+  }
+  beam(150, 150, "#f65e1370");
+  beam(86, 86, "#ff951b93");
+  beam(48, 48, "#ffb42be5");
+  beam(512, 11, "#ff8d2a6b");
+  beam(436, 2, "#ffcb78a0");
+  beam(180, 1, "#fffdda");
+  beam(1.7, 98, "#fff2bfbb");
+  optics.save();
+  optics.rotate(.73);
+  beam(158, 1.3, "#ffd56a99");
+  beam(66, 3.45, "#fff8d6be");
+  optics.restore();
+  for (let i = 0; i < 42; i++) {
+    optics.rotate(2.4);
+    beam(26 + rand() * 92, .35 + rand() * 1.2, "#ffd27357");
+  }
+  optics.globalCompositeOperation = "lighter";
+  beam(36, 36, "#ffcf6fbd");
+  beam(28, 28, "#fff9ae");
+  beam(19, 19, "#ffffff");
+  beam(14, 14, "#ffffff");
+  const glint = document.createElement("canvas");
+  glint.width = 128;
+  glint.height = 38;
+  glint.getContext("2d")!.drawImage(light, 0, 0, glint.width, glint.height);
+  function lens(x: number, y: number, scale: number, power = 1) {
+    ctx.globalAlpha = clamp(power);
+    ctx.drawImage(scale < 27 ? glint : light, x - scale * 4, y - scale * 1.172, scale * 8, scale * 2.344);
+    ctx.globalAlpha = 1;
+  }
+
+  // Suppress bright particles behind the source and progress text.
+  function visibility(y: number) {
+    return smooth(.06, .18, y / h) * (1 - smooth(.76, .875, y / h));
+  }
+  function starfield(t: number) {
+    for (const star of stars) {
+      const x = star.u * w, y = star.v * h;
+      if ((x - cx) ** 2 + (y - cy) ** 2 < r * r * 1.32) continue;
+      const shine = .5 + .5 * Math.sin(t * .87 + star.phase);
+      const size = star.size * Math.min(1.6, w / 1300 + .45);
+      ctx.globalAlpha = (.12 + .76 * shine ** 2) * Math.min(1, size) * visibility(y);
+      ctx.fillStyle = star.phase < 3 ? "#ffffe2" : "#9dcaff";
+      ctx.fillRect(x, y, size, size);
+      if (star.size > 1.84 && shine > .66) lens(x, y, r * .049, (shine - .66) * 2 * visibility(y));
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function corona(t: number, charge: number, heat: number) {
+    // Ripples along the limb move at different speeds, breaking up the ring.
+    const breath = .5 + .5 * Math.sin(t * .67);
+    for (let k = 0; k < 9; k++) {
+      const a = k * 2.4 + t * .029;
+      const intensity = .5 + .5 * Math.cos(t * .78 + 8.92 * k);
+      const span = .18 + .19 * Math.sin(k * 197) ** 2;
+      for (let layer = 0; layer < 5; layer++) {
+        ctx.beginPath();
+        for (let n = 0; n <= 32; n++) {
+          const q = n / 32;
+          const wave = Math.sin(q * 9 + layer * .48 - t * .8);
+          const height = Math.sin(q * Math.PI) *
+            (.04 + .047 * intensity + .012 * layer + .01 * wave + .008 * Math.cos(q * 26 + t));
+          const distance = r * (1.004 + height * (.45 + intensity * .67 + charge * .6));
+          const theta = a + span * q + height * .4;
+          ctx.lineTo(cx + Math.cos(theta) * distance, cy + Math.sin(theta) * distance);
+        }
+        ctx.globalAlpha = .05 + .13 * intensity;
+        ctx.strokeStyle = layer === 2 ? "#fff0b3" : "#ffab42";
+        ctx.lineWidth = layer === 2 ? .85 : 1.6;
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const spark of sparks) {
+      const z = mod(spark.phase + t * (.018 + spark.speed * .024));
+      const direction = spark.angle + t * .007 + z * .24;
+      const distance = r * (1.015 + z * z * (1.16 + spark.depth * 1.42));
+      const dx = Math.cos(direction), dy = Math.sin(direction);
+      const x = cx + dx * distance, y = cy + dy * distance;
+      const tail = r * (.002 + z * .014) * spark.speed * (1 + charge);
+      const alpha = Math.sin(z * Math.PI) * (.21 + spark.depth * .62) * visibility(y);
+      ctx.globalAlpha = alpha;
+      line(x, y, x - dx * tail, y - dy * tail,
+        spark.depth < .7 ? "#ff922f" : "#ffe6a9", .4 + spark.speed * .63);
+      if (spark.depth > .95) lens(x, y, r * .031, alpha);
+    }
+    ctx.globalAlpha = 1;
+    // The brightest contacts hug opposite limbs of the eclipse.
+    const angle = -2.3 + .062 * Math.cos(.175 * t);
+    lens(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r,
+      r * (.47 + breath * .085 + heat * .36 + charge * .27), 1);
+    const other = angle + Math.PI - .014;
+    lens(cx + Math.cos(other) * r, cy + Math.sin(other) * r,
+      r * (.31 + heat * .3), .73 + .2 * (1 - breath));
+    const sweep = -.55 + t * .072;
+    lens(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r, r * .135, .65);
+  }
+
+  function shockwave(age: number, power: number, blue = false) {
+    if (age < 0 || age > 4) return;
+    const distance = r * (1.01 + 2.2 * age ** .78);
+    if (distance > Math.hypot(w, h) * .6 + r * .22) return;
+    const alpha = Math.exp(-age * 1.35) * power;
+    for (const [width, strength] of [[.175, .07], [.048, .18], [.005, .94]]) {
+      ctx.globalAlpha = alpha * strength;
+      arc(cx, cy, distance, 0, TAU, blue ? "#82e1ff" : "#ffdc9e", r * width);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function implosion(t: number, power: number) {
+    for (let i = 0; i < 160; i++) {
+      const particle = debris[i];
+      const travel = mod(particle.p - t * .9);
+      const dx = Math.cos(particle.a), dy = Math.sin(particle.a);
+      const radius = r * (1.03 + travel * 2.7);
+      const length = r * .31 * particle.s;
+      ctx.globalAlpha = Math.sin(travel * Math.PI) * power * .74 * visibility(cy + dy * radius);
+      line(cx + dx * radius, cy + dy * radius, cx + dx * (radius + length),
+        cy + dy * (radius + length), "#ffe3a0", .6 + particle.v * .45);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function celebration(age: number) {
+    if (age < 0 || age > 13) return;
+    // A white-gold front, a cooler echo, then one thousand ballistic sparks.
+    shockwave(age, 1);
+    shockwave(age - .53, .86, true);
+    shockwave(age - 1.29, .59);
+    const pulse = Math.exp(-age * 2.6);
+    if (pulse > .005) {
+      const front = ctx.createRadialGradient(cx, cy, r * .84, cx, cy, r * 1.85);
+      front.addColorStop(0, "#ffffff00");
+      front.addColorStop(.16, "#fffae5");
+      front.addColorStop(.36, "#a6e4ff85");
+      front.addColorStop(1, "#62bcff00");
+      ctx.fillStyle = front;
+      ctx.globalAlpha = pulse;
+      ctx.fillRect(0, 0, w, h);
+    }
+    for (let i = 0; i < debris.length; i++) {
+      const p = debris[i];
+      const seconds = age - p.drag + .13;
+      if (seconds < 0) continue;
+      const drag = Math.exp(-seconds * (p.drag + .8));
+      const distance = r * (1 + (1 - drag) * (p.v * 1.76 + .1 * seconds));
+      const x = cx + Math.cos(p.a) * distance;
+      const y = cy + Math.sin(p.a) * distance + seconds ** 2 * r * .013;
+      const tail = r * (.27 * drag + .009) * p.s;
+      const alpha = visibility(y) * (1 - smooth(.45, 12, seconds)) * (.66 + .34 * Math.cos(p.p + age * 5));
+      ctx.globalAlpha = alpha;
+      line(x, y, x - Math.cos(p.a) * tail, y - Math.sin(p.a) * tail - seconds * .58,
+        i % 6 === 0 ? "#7adfff" : i % 2 === 0 ? "#ffac42" : "#fff6d1", .45 + p.s);
+      if (i % 23 === 0) lens(x, y, r * .072, alpha);
+    }
+    ctx.globalAlpha = 1;
+    // Each firework expands in depth. Stagger their ignition along the orbit.
+    const portrait = h > w;
+    for (let i = 0; i < 6; i++) {
+      const elapsed = age - .62 - i * 1.12;
+      if (elapsed < 0 || elapsed > 4) continue;
+      const side = i % 2 === 0 ? -1 : 1;
+      const offset = [.21, -.15, -.14, .09, .02, -.24][i];
+      const x = cx + w * (portrait ? offset : side * (.32 + offset * .14));
+      const y = cy + h * (portrait ? side * .29 : offset);
+      const spread = r * .59 * (1 - Math.exp(-elapsed * 1.8));
+      const fade = Math.exp(-elapsed * .83);
+      lens(x, y, r * .72, Math.exp(-elapsed * 3));
+      for (let j = 0; j < 104; j++) {
+        const p = debris[104 * i + j];
+        const length = Math.sin(p.v * 1.74);
+        const dx = Math.cos(p.a) * length, dy = Math.sin(p.a) * length;
+        const px = x + dx * spread, py = y + dy * spread + elapsed * elapsed * r * .042;
+        const tail = r * (.13 * fade + .01);
+        ctx.globalAlpha = visibility(py) * fade * (.64 + .35 * Math.sin(p.p + elapsed * 4));
+        line(px, py, px - tail * dx, py - tail * dy - elapsed * 1.5,
+          j % 3 === 0 ? "#ffffff" : i % 3 === 0 ? "#91dcff" : "#ffcc6e", p.s + .32);
+      }
+    }
+    ctx.globalAlpha = 1;
   }
   function glow(x: number, y: number, r: number, color: string, alpha = 1) {
     if (r <= 0) return;
@@ -82,7 +267,7 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     ctx.globalAlpha = alpha;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, color);
-    g.addColorStop(1, "transparent");
+    g.addColorStop(1, color + "00");
     ctx.fillStyle = g;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
     ctx.restore();
@@ -117,173 +302,10 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     ctx.lineWidth = width;
     ctx.stroke();
   }
-  function lens(x: number, y: number, scale: number, power = 1) {
-    glow(x, y, scale * 1.5, "#f99422", 0.35 * power);
-    glow(x, y, scale * 0.48, "#ffd46a", 0.83 * power);
-    glow(x, y, scale * 0.14, "#fffae7", power);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(1, 0.018);
-    glow(0, 0, scale * 3.8, "#ffdfad", 0.72 * power);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(0.045, 1);
-    glow(0, 0, scale * 0.85, "#fff0cb", 0.34 * power);
-    ctx.restore();
-  }
-  function orbitPoint(a: number, r: number, cx: number, cy: number) {
-    const x = Math.cos(a) * r,
-      y = Math.sin(a) * r * 0.255;
-    const tilt = -0.27;
-    return [
-      cx + x * Math.cos(tilt) - y * Math.sin(tilt),
-      cy + x * Math.sin(tilt) + y * Math.cos(tilt),
-    ];
-  }
-  function ringParticles(
-    t: number,
-    cx: number,
-    cy: number,
-    r: number,
-    front: boolean,
-  ) {
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    for (const p of orbitals) {
-      const a = p.a + t * (0.105 + p.v * 0.035);
-      if (Math.sin(a) > 0 !== front) continue;
-      const rr = r * (p.r + 0.025 * Math.sin(t * 0.7 + p.p)),
-        q = orbitPoint(a, rr, cx, cy),
-        back = orbitPoint(a - 0.008 - p.s * 0.002, rr, cx, cy);
-      const al =
-        (front ? 0.6 : 0.32) * (0.6 + 0.4 * Math.sin(p.p + t * 0.55) ** 2);
-      const cool = p.band > 0.91;
-      line(
-        back[0],
-        back[1],
-        q[0],
-        q[1],
-        cool
-          ? `rgba(109,224,255,${al * 0.75})`
-          : `rgba(255,${176 + p.s * 31},${75 + p.s * 45},${al})`,
-        Math.max(0.4, p.s * 0.65),
-      );
-    }
-    for (let k = 0; k < 5; k++) {
-      ctx.beginPath();
-      const start = front ? 0 : Math.PI,
-        end = front ? Math.PI : TAU,
-        rr = r * (1.34 + k * 0.17);
-      for (let n = 0; n <= 90; n++) {
-        const a = start + ((end - start) * n) / 90;
-        const q = orbitPoint(a, rr, cx, cy);
-        if (!n) ctx.moveTo(q[0], q[1]);
-        else ctx.lineTo(q[0], q[1]);
-      }
-      ctx.strokeStyle = front ? "#ffc36530" : "#ffd58220";
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-      const a = t * (0.21 + k * 0.034) + k * 1.19;
-      if (Math.sin(a) > 0 === front) {
-        const q = orbitPoint(a, rr, cx, cy);
-        lens(q[0], q[1], r * (k === 0 ? 0.16 : 0.055), k === 0 ? 0.8 : 0.55);
-      }
-    }
-    ctx.restore();
-  }
-  function shockwave(
-    age: number,
-    cx: number,
-    cy: number,
-    r: number,
-    power = 1,
-  ) {
-    if (age < 0 || age > 8) return;
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const fade = Math.exp(-age * 0.55),
-      radius = r * 0.94 + age * w * 0.26;
-    const gradient = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.max(0, radius - r * 0.11),
-      cx,
-      cy,
-      radius + r * 0.1,
-    );
-    gradient.addColorStop(0, "#ffd27c00");
-    gradient.addColorStop(0.46, `rgba(255,185,58,${fade * 0.1 * power})`);
-    gradient.addColorStop(0.54, `rgba(255,238,187,${fade * 0.22 * power})`);
-    gradient.addColorStop(1, "#ffd27c00");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, w, h);
-    arc(
-      cx,
-      cy,
-      radius,
-      0,
-      TAU,
-      `rgba(255,225,159,${fade * 0.75 * power})`,
-      1.2,
-    );
-    glow(cx, cy, w * 0.75, "#ffb23b", fade * 0.11 * power);
-    ctx.restore();
-  }
-  function celebration(age: number, cx: number, cy: number, r: number) {
-    if (age < 0 || age > 17) return;
-    shockwave(age, cx, cy, r, 1);
-    shockwave(age - 0.75, cx, cy, r, 0.7);
-    shockwave(age - 1.65, cx, cy, r, 0.4);
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    for (const p of debris) {
-      const distance = r + (1 - Math.exp(-age * p.drag)) * w * p.v * 0.6;
-      const x = cx + Math.cos(p.a) * distance,
-        y = cy + Math.sin(p.a) * distance + age * age * 0.55;
-      const tail = (3 + age * 5) * Math.exp(-age * 0.045);
-      const alpha = clamp(1 - age / 17) * (0.45 + p.s * 0.24);
-      line(
-        x,
-        y,
-        x - Math.cos(p.a) * tail,
-        y - Math.sin(p.a) * tail,
-        `rgba(255,${190 + p.s * 31},${92 + p.s * 59},${alpha})`,
-        0.55 + p.s * 0.6,
-      );
-    }
-    for (let k = 0; k < 3; k++) {
-      const a = age - 1.1 - k * 1.35;
-      if (a < 0 || a > 5) continue;
-      const x = w * [0.16, 0.87, 0.39][k],
-        y = h * [0.24, 0.24, 0.15][k];
-      const spread = Math.pow(a, 0.7) * r * 0.53,
-        fade = Math.exp(-a * 0.62);
-      for (let j = 0; j < 38; j++) {
-        const ang = (j / 38) * TAU + k;
-        const xx = x + Math.cos(ang) * spread,
-          yy = y + Math.sin(ang) * spread + a * a * 4;
-        line(
-          xx,
-          yy,
-          xx - Math.cos(ang) * 9,
-          yy - Math.sin(ang) * 9,
-          `rgba(255,215,128,${fade * 0.8})`,
-          0.7,
-        );
-      }
-      glow(x, y, r * 0.42, "#ffd378", Math.exp(-a * 3) * 0.36);
-    }
-    ctx.restore();
-  }
-  function counterIncrement(
-    burst: CounterIncrement,
-    cx: number,
-    cy: number,
-    r: number,
-    target: [number, number],
-  ) {
-    const { age, angle } = burst;
+  function counterIncrement(burst: CounterIncrement) {
+    const { age } = burst;
+    // Launch toward open sky on portrait displays, clear of the progress rail.
+    const angle = w < h ? -1.97 + Math.sin(burst.angle) * .37 : burst.angle;
     const polar = (a: number, radius: number): [number, number] => [
       clamp(cx + Math.cos(a) * radius, r * 0.14, w - r * 0.14),
       clamp(cy + Math.sin(a) * radius, r * 0.14, h - r * 0.14),
@@ -292,8 +314,8 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     const apex = polar(angle + 0.32, r * 1.68);
     const outward = [launch, polar(angle, r * 1.5), polar(angle + 0.1, r * 1.72), apex];
     const inward = [apex, polar(angle + 0.9, r * 1.8),
-      [target[0] + Math.cos(angle + 1.7) * r * 0.72,
-        target[1] + Math.sin(angle + 1.7) * r * 0.72], target];
+      [cx + Math.cos(angle + 1.7) * r * 0.72,
+        cy + Math.sin(angle + 1.7) * r * 0.72], [cx, cy]];
     function point(seconds: number): [number, number] {
       const returning = seconds >= 0.94;
       const points = returning ? inward : outward;
@@ -306,7 +328,7 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
         q ** 3 * points[3][axis]) as [number, number];
     }
     ctx.save();
-    ctx.globalCompositeOperation = "screen";
+
     // The corona ejects a star; its long ribbon makes the outward / return arc readable.
     if (age < INCREMENT_IMPACT) {
       const ignition = Math.exp(-age * 6);
@@ -332,7 +354,7 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
         }
       }
       const head = point(age);
-      lens(head[0], head[1], r * 0.32, 1);
+      lens(head[0], head[1], r * 0.44, 1);
       ctx.save();
       ctx.translate(head[0], head[1]);
       ctx.rotate(age * 4);
@@ -347,28 +369,28 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
       ctx.fill();
       ctx.restore();
       const pull = smooth(1.55, INCREMENT_IMPACT, age);
-      glow(target[0], target[1], r * 0.64, "#ffa82f", pull * 0.22);
-      arc(target[0], target[1], r * (0.55 - pull * 0.48), 0, TAU,
+      glow(cx, cy, r * 0.64, "#ffa82f", pull * 0.22);
+      arc(cx, cy, r * (0.55 - pull * 0.48), 0, TAU,
         `rgba(255,224,152,${pull * 0.45})`, 1);
     } else {
       const impact = age - INCREMENT_IMPACT;
       const heat = Math.exp(-impact * 3.5);
-      lens(target[0], target[1], r * 0.92, heat);
-      glow(target[0], target[1], r * (0.5 + impact * 1.3), "#ffb431", Math.exp(-impact * 2) * 0.48);
+      lens(cx, cy, r * .78, heat * .67);
+      glow(cx, cy, r * (0.5 + impact * 1.3), "#ffb431", Math.exp(-impact * 2) * 0.48);
       // Rings start at the number, expanding through the corona into the whole scene.
       for (let i = 0; i < 3; i++) {
         const elapsed = impact - i * 0.16;
         if (elapsed < 0) continue;
         const radius = r * (0.06 + (1 - Math.exp(-elapsed * 2.2)) * (2.7 - i * 0.3));
         const alpha = Math.exp(-elapsed * 2.3) * (0.85 - i * 0.18);
-        arc(target[0], target[1], radius, 0, TAU, `rgba(255,172,50,${alpha * 0.22})`, r * 0.055);
-        arc(target[0], target[1], radius, 0, TAU, `rgba(255,240,202,${alpha})`, i ? 1 : 2);
+        arc(cx, cy, radius, 0, TAU, `rgba(255,172,50,${alpha * 0.22})`, r * 0.055);
+        arc(cx, cy, radius, 0, TAU, `rgba(255,240,202,${alpha})`, i ? 1 : 2);
       }
       for (let i = 0; i < 190; i++) {
         const p = debris[i], a = p.a + angle;
         const distance = r * (1 - Math.exp(-impact * (1.3 + p.v))) * (0.65 + p.v * 1.65);
         const tail = r * (0.018 + p.v * 0.07) * Math.exp(-impact * 1.2);
-        const x = target[0] + Math.cos(a) * distance, y = target[1] + Math.sin(a) * distance;
+        const x = cx + Math.cos(a) * distance, y = cy + Math.sin(a) * distance;
         const alpha = Math.exp(-impact * (1.3 + p.drag)) * 0.95;
         line(x, y, x - Math.cos(a) * tail, y - Math.sin(a) * tail,
           i % 9 === 0 ? `rgba(154,230,255,${alpha})` : `rgba(255,222,151,${alpha})`,
@@ -378,248 +400,23 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     ctx.restore();
   }
   function draw(state: SupernovaFrame) {
-    if (!w || !h) return;
-    const t = state.time,
-      small = w < 600,
-      cx = w * (small ? 0.5 : 0.695),
-      cy = h * (small ? 0.565 : 0.465),
-      base = Math.min(w * 0.207, h * 0.333);
-    const build =
-      state.finale === null
-        ? 0
-        : smooth(4.5, 8.5, state.finale) * (1 - smooth(8.5, 9, state.finale));
-    const incrementHit = state.increment && state.increment.age >= INCREMENT_IMPACT
-      ? Math.exp(-(state.increment.age - INCREMENT_IMPACT) * 3.5) : 0;
-    const hit =
-      state.finale !== null && state.finale >= 8.5
-        ? Math.exp(-(state.finale - 8.5) * 0.85)
-        : 0;
-    const wave = 0.5 + 0.5 * Math.sin(t * 0.64),
-      rise = smooth(4, 14, t % 20) * (1 - smooth(15, 20, t % 20));
-    const energy = 0.9 + wave * 0.17 + rise * 0.25 + hit * 0.7 + build * 0.4 + incrementHit * 0.8;
-    const r =
-      base * (1 + Math.sin(t * 0.64) * 0.006 - build * 0.11 + hit * 0.065 + incrementHit * 0.045);
+    if (!w || !h || !r) return;
+    const { time, finale, increment, flare, approachingGoal } = state;
+    const release = finale === null ? -1 : finale - 8.5;
+    const charge = approachingGoal && increment ? smooth(.35, INCREMENT_IMPACT, increment.age) : 0;
+    const impact = increment ? increment.age - INCREMENT_IMPACT : -1;
+    const heat = Math.max(
+      release < 0 ? 0 : Math.exp(-release * .7),
+      impact < 0 ? 0 : Math.exp(-impact * 2.1),
+      flare === null ? 0 : Math.exp(-flare * .8),
+    );
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#05080d";
-    ctx.fillRect(0, 0, w, h);
-    glow(w * 0.22, h * 0.45, w * 0.54, "#15344a", 0.33);
-    glow(cx, cy, r * 2.85, "#963b12", 0.23 * energy);
-    glow(w * 0.92, h * 0.35, w * 0.39, "#235574", 0.21);
-    for (const p of stars) {
-      const alpha = 0.16 + 0.45 * Math.sin(t * 0.3 + p.p) ** 2;
-      ctx.fillStyle =
-        p.s > 0.8 ? `rgba(144,218,241,${alpha})` : `rgba(255,225,168,${alpha})`;
-      ctx.fillRect(p.x * w, p.y * h, p.r, p.r);
-    }
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    for (let k = 0; k < 36; k++) {
-      const a = (k / 36) * TAU + t * 0.025,
-        rr = r * (1.15 + 0.3 * Math.sin(k * 2.113 + t * 0.15));
-      ctx.save();
-      ctx.translate(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
-      ctx.rotate(a + Math.PI / 2);
-      ctx.scale(1, 0.23);
-      glow(
-        0,
-        0,
-        r * (0.6 + 0.18 * Math.sin(k * 4.27)),
-        k % 6 === 0 ? "#69a6b3" : "#dd6b1d",
-        0.075 * energy,
-      );
-      ctx.restore();
-    }
-    for (let k = 0; k < 65; k++) {
-      const a = (k / 65) * TAU + t * 0.018,
-        q = 0.5 + 0.5 * Math.sin(k * 31.18),
-        end = r * (1.55 + q * 1.1),
-        spread = 0.003 + q * 0.022;
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.94, cx, cy, end);
-      grad.addColorStop(0, `rgba(255,187,64,${(0.1 + q * 0.1) * energy})`);
-      grad.addColorStop(0.48, "#d7681810");
-      grad.addColorStop(1, "#ffe5a600");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a - spread) * r, cy + Math.sin(a - spread) * r);
-      ctx.lineTo(
-        cx + Math.cos(a - spread) * end,
-        cy + Math.sin(a - spread) * end,
-      );
-      ctx.lineTo(
-        cx + Math.cos(a + spread) * end,
-        cy + Math.sin(a + spread) * end,
-      );
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-    ringParticles(t, cx, cy, r, false);
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    ctx.shadowColor = "#ff9b26";
-    ctx.shadowBlur = r * 0.085;
-    arc(
-      cx,
-      cy,
-      r * 1.022,
-      0,
-      TAU,
-      `rgba(255,162,37,${0.34 * energy})`,
-      r * 0.035,
-    );
-    ctx.shadowBlur = 0;
-    for (let layer = 0; layer < 28; layer++) {
-      ctx.beginPath();
-      for (let i = 0; i <= 280; i++) {
-        const a = (i / 280) * TAU;
-        const noise =
-          Math.sin(a * 6 + t * 0.52 + layer * 0.1) * 0.014 +
-          Math.sin(a * 17 - t * 0.7 + layer * 0.25) * 0.008 +
-          Math.sin(a * 39 + t * 0.4 + layer * 0.44) * 0.004;
-        const rr = r * (0.998 + layer * 0.0027 + noise);
-        const x = cx + Math.cos(a) * rr,
-          y = cy + Math.sin(a) * rr;
-        if (!i) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = `rgba(255,${181 + layer * 2.2},${68 + layer * 4.5},${(0.09 + 0.09 * Math.sin((layer / 28) * Math.PI)) * energy})`;
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-    }
-    for (let j = 0; j < 38; j++) {
-      const a = (j / 38) * TAU + t * 0.065,
-        q = 0.5 + 0.5 * Math.sin(j * 15.723 + t * 0.35),
-        span = 0.055 + q * 0.12,
-        rr = r * (1.016 + q * 0.031),
-        lift = r * (0.025 + q * 0.12) * (1 + rise * 0.5 + build * 0.3);
-      ctx.beginPath();
-      for (let k = 0; k <= 20; k++) {
-        const v = k / 20,
-          aa = a + span * v,
-          rad =
-            rr +
-            Math.sin(v * Math.PI) * lift +
-            Math.sin(v * TAU * 2 + t + j) * r * 0.004;
-        const x = cx + Math.cos(aa) * rad,
-          y = cy + Math.sin(aa) * rad;
-        if (!k) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = `rgba(255,181,68,${0.35 * energy})`;
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(255,238,184,${(0.23 + q * 0.53) * energy})`;
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
-    ctx.restore();
-    const core = ctx.createRadialGradient(
-      cx - r * 0.15,
-      cy - r * 0.2,
-      0,
-      cx,
-      cy,
-      r * 0.988,
-    );
-    core.addColorStop(0, "#070e18");
-    core.addColorStop(0.77, "#080d14");
-    core.addColorStop(0.96, "#30200e");
-    core.addColorStop(1, "#eab45f");
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.985, 0, TAU);
-    ctx.fillStyle = core;
-    ctx.fill();
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    arc(cx, cy, r * 0.994, 0, TAU, "#fff1cfbb", 1.05);
-    arc(cx, cy, r * 1.14, -2.9 + t * 0.06, -1.85 + t * 0.06, "#b9e6ed66", 0.75);
-    const sweep = t * 0.21;
-    ctx.shadowColor = "#ffaf30";
-    ctx.shadowBlur = r * 0.055;
-    arc(cx, cy, r * 1.027, sweep, sweep + 0.63, "#ffd879a6", 2);
-    ctx.shadowBlur = 0;
-    arc(cx, cy, r * 1.027, sweep + 0.08, sweep + 0.6, "#fff9dfa6", 0.85);
-    ctx.restore();
-    ringParticles(t, cx, cy, r, true);
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const hot = -0.55 + t * 0.072,
-      hotX = cx + Math.cos(hot) * r * 1.028,
-      hotY = cy + Math.sin(hot) * r * 1.028;
-    lens(hotX, hotY, r * 0.34, 1);
-    const second = hot + Math.PI * 1.14;
-    lens(
-      cx + Math.cos(second) * r * 1.022,
-      cy + Math.sin(second) * r * 1.022,
-      r * 0.15,
-      0.85,
-    );
-    for (const p of sparks) {
-      const z = mod(p.z + t * (0.022 + p.v * 0.012));
-      const direction = p.a + t * 0.012;
-      const rr = r * (1.05 + z * z * 2.4);
-      const angle = direction + z * 0.26;
-      const x = cx + Math.cos(angle) * rr,
-        y = cy + Math.sin(angle) * rr;
-      const tail = r * (0.008 + z * 0.04) * p.v;
-      const alpha = Math.sin(z * Math.PI) * (0.2 + p.v * 0.25);
-      line(
-        x,
-        y,
-        x - Math.cos(angle) * tail,
-        y - Math.sin(angle) * tail,
-        `rgba(255,${181 + p.v * 28},${91 + p.v * 44},${alpha})`,
-        0.55 + p.v * 0.4,
-      );
-    }
-    for (let k = 0; k < 4; k++) {
-      const phase = mod(t * 0.115 + k * 0.23);
-      const angle = -1.2 + k * 1.65 + phase * 0.48;
-      const rr = r * (1.04 + phase * 1.2);
-      const envelope = Math.sin(phase * Math.PI) ** 6;
-      const x = cx + Math.cos(angle) * rr,
-        y = cy + Math.sin(angle) * rr;
-      if (envelope > 0.02) {
-        line(
-          x,
-          y,
-          cx + Math.cos(angle - 0.08) * rr * 0.93,
-          cy + Math.sin(angle - 0.08) * rr * 0.93,
-          `rgba(255,225,163,${envelope * 0.8})`,
-          1.2,
-        );
-        lens(x, y, r * 0.12, envelope * 0.8);
-      }
-    }
-    if (build > 0) {
-      for (let k = 0; k < 70; k++) {
-        const a = (k / 70) * TAU + t * 0.02,
-          q = mod(k * 0.31 - t * 0.8),
-          rr = r * (1.08 + q * 2);
-        line(
-          cx + Math.cos(a) * rr,
-          cy + Math.sin(a) * rr,
-          cx + Math.cos(a) * (rr + r * 0.11),
-          cy + Math.sin(a) * (rr + r * 0.11),
-          `rgba(255,228,164,${build * (1 - q) * 0.6})`,
-          0.8,
-        );
-      }
-    }
-    ctx.save();
-    ctx.translate(cx, h * 0.77);
-    ctx.scale(1, 0.018);
-    glow(0, 0, w * 0.59, "#efad51", 0.5 + rise * 0.18);
-    ctx.restore();
-    ctx.restore();
-    const ambientPulse = mod(t + 2, 12);
-    if (ambientPulse < 3.6 && state.finale === null)
-      shockwave(ambientPulse, cx, cy, r, 0.25);
-    if (state.flare !== null) shockwave(state.flare, cx, cy, r, 0.8);
-    if (state.finale !== null && state.finale >= 8.5)
-      celebration(state.finale - 8.5, cx, cy, r);
-    if (state.increment)
-      counterIncrement(state.increment, cx, cy, base, state.impactPoint ?? [cx, cy]);
+    starfield(time);
+    corona(time, charge, heat);
+    if (charge > 0) implosion(time, charge);
+    if (flare !== null) shockwave(flare, .85);
+    celebration(release);
+    if (increment) counterIncrement(increment);
   }
   return { resize, draw };
 }

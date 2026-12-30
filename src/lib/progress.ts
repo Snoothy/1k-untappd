@@ -88,13 +88,14 @@ export function progressView(
   const percentage = Math.min(100, (count / snapshot.target) * 100);
   return {
     current: numbers.format(count),
+    title: count >= snapshot.target ? "LEGEND UNLOCKED" : `ROAD TO ${numbers.format(snapshot.target)}`,
     target: numbers.format(snapshot.target),
     percentage,
     percentLabel: `${percentages.format(percentage)}% COMPLETE`,
     remaining: Math.max(0, snapshot.target - count),
     remainingLabel:
       count >= snapshot.target
-        ? "LEGEND UNLOCKED"
+        ? "GOAL REACHED"
         : `${numbers.format(snapshot.target - count)} TO GO`,
     complete: count >= snapshot.target,
     progressValue: Math.min(count, snapshot.target),

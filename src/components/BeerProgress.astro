@@ -1,6 +1,7 @@
 ---
 import { normalizeProgress, progressView } from '../lib/progress';
 import live from '../data/live-config.json';
+import star from '../assets/supernova.svg?url';
 import '../styles/supernova.css';
 
 interface Props {
@@ -27,29 +28,75 @@ const baseUrl = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
   class:list={{ 'sn-completed': view.complete }}>
 
   <section class="sn-stage" aria-labelledby="progress-title">
+    <div class="sn-system" aria-hidden="true">
+      <div class="sn-orbit"></div>
+      <div class="sn-moon sn-near"></div>
+      <div class="sn-moon sn-far"></div>
+      <div class="sn-star"></div>
+    </div>
     <canvas class="sn-canvas" aria-hidden="true"></canvas>
-    <div class="sn-vignette" aria-hidden="true"></div>
+
     <header class="sn-header">
-      <a class="sn-brand" href={`https://untappd.com/user/${encodeURIComponent(snapshot.username)}`} aria-label={`Open ${snapshot.displayName} on Untappd`}>
-        <span class="sn-seal" aria-hidden="true">{snapshot.displayName.slice(0, 1).toUpperCase()}</span><div><span class="sn-name">{snapshot.displayName}</span><small>THE UNTAPPD ODYSSEY</small></div>
-      </a>
-      <div class="sn-edition">SUPERNOVA<small class="sn-target-label">ROAD TO {view.target}</small></div>
+      <div class="sn-wordmark"><img src={star} alt="" width="56" height="56" />SUPERNOVA</div>
+      <div class="sn-source">
+        <span class="sn-demo">{view.sourceLabel}</span>
+        <time class="sn-updated" datetime={snapshot.updatedAt || undefined}>{view.updatedLabel}</time>
+      </div>
+      <div class="sn-actions">
+        <button type="button" class="sn-motion" aria-label="Pause motion" aria-keyshortcuts="p" title="Pause motion (P)" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="sn-pause" d="M8 5v14M16 5v14" stroke-width="3"/>
+            <path class="sn-play" d="M6 4v16l13-8Z" fill="currentColor" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" class="sn-screen" aria-label="Enter full screen" aria-keyshortcuts="f" title="Enter full screen (F)" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="sn-expand" d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>
+            <path class="sn-collapse" d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/>
+          </svg>
+        </button>
+      </div>
     </header>
-    <div class="sn-manifesto">
-      <p class="sn-kicker"><span aria-hidden="true"></span> EVERY BEER, A NEW WORLD.</p>
-      <h1 id="progress-title"><span class="sn-title-first">{view.complete ? "LEGEND." : "THE ROAD"}</span><em class="sn-title-last">{view.complete ? "UNLOCKED." : "TO LEGEND."}</em></h1>
-      <p class="sn-poem">{snapshot.target === 1000 ? "A thousand beers." : `${view.target} unique beers.`}<br />{view.complete ? "An unforgettable journey." : "A story worth telling."}</p>
-      <div class="sn-rule" aria-hidden="true"></div>
-    </div>
+
     <div class="sn-core">
-      <p class="sn-eyebrow">{view.complete ? "A LEGEND IS BORN." : "THE JOURNEY SO FAR"}</p>
-      <button type="button" class="sn-count" aria-label={`${view.description}. Activate 10 times to replay the starburst.`} title="Tap 10 times to replay the starburst">{view.current}</button>
-      <p class="sn-unit">{view.complete ? `${view.target} UNIQUE BEERS REACHED` : `OF ${view.target} UNIQUE BEERS`}</p>
+      <div class="sn-crest" aria-hidden="true">
+        <svg viewBox="0 0 80 44" fill="currentColor">
+          <path d="M40 0 45 12 40 18 35 12ZM12 13 24 19 27 9 40 24 53 9 56 19 68 13 59 34H21ZM22 38H58L56 42H24Z"/>
+          <path d="m7 4 2 4 4 2-4 1-2 5-2-5-4-1 4-2Zm66 0 2 4 4 2-4 1-2 5-2-5-4-1 4-2Z"/>
+        </svg>
+      </div>
+      <h1 id="progress-title">{view.title}</h1>
+      <button type="button" class="sn-count" style={{ '--characters': view.current.length }}
+        aria-label={`${view.description}. Activate 10 times to replay the starburst.`}
+        title="Tap 10 times to replay the starburst">{view.current}</button>
+      <p class="sn-unit">UNIQUE BEERS</p>
     </div>
+
     <footer class="sn-progress">
-      <div class="sn-progress-labels"><span class="sn-complete">{view.percentLabel}</span><span class="sn-remaining">{view.remainingLabel}</span></div>
-      <div class="sn-track" role="progressbar" aria-label="Unique beer progress" aria-valuemin="0" aria-valuemax={snapshot.target} aria-valuenow={view.progressValue} aria-valuetext={view.description}><div class="sn-fill" style={{ width: `${view.percentage}%` }}></div></div>
-      <div class="sn-bottom"><span>THE NEXT POUR IS HISTORY.</span><div class="sn-source"><span class="sn-demo">{view.sourceLabel}</span><time class="sn-updated" datetime={snapshot.updatedAt || undefined}>{view.updatedLabel}</time></div></div>
+      <div class="sn-progress-labels">
+        <span class="sn-complete">{view.percentLabel}</span>
+        <span class="sn-remaining">{view.remainingLabel}</span>
+      </div>
+      <div class="sn-track" role="progressbar" aria-label="Unique beer progress" aria-valuemin="0"
+        aria-valuemax={snapshot.target} aria-valuenow={view.progressValue} aria-valuetext={view.description}>
+        <div class="sn-fill" style={{ width: `${view.percentage}%` }}></div>
+      </div>
+      <a class="sn-brand" href={`https://untappd.com/user/${encodeURIComponent(snapshot.username)}`}
+        aria-label={`Open ${snapshot.displayName} on Untappd`}>
+        <svg viewBox="0 0 32 26" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none" aria-hidden="true">
+          <path d="M16 1v2M10 2l1.5 2M22 2l-1.5 2"/>
+          <g transform="rotate(14 10 16)">
+            <path d="M6 8h9v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1ZM6 12H3a1 1 0 0 0-1 1v4a2 2 0 0 0 2 2h2M6 11h9M10.5 14v6"/>
+          </g>
+          <g transform="translate(32 0) scale(-1 1) rotate(14 10 16)">
+            <path d="M6 8h9v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1ZM6 12H3a1 1 0 0 0-1 1v4a2 2 0 0 0 2 2h2M6 11h9M10.5 14v6"/>
+          </g>
+        </svg>
+        <span><span class="sn-name">{snapshot.displayName}</span> on Untappd</span>
+        <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true">
+          <path d="M3 13 13 3M4 3h9v9"/>
+        </svg>
+      </a>
     </footer>
     <p class="sn-announcement" aria-live="polite"></p>
   </section>

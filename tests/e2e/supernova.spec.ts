@@ -289,6 +289,66 @@ test("fits a mobile screen and honors reduced motion", async ({ page }) => {
   });
 });
 
+test("keeps the counter and labels clear of the rim across screen sizes", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.unroute(liveUrl);
+  await page.route(liveUrl, route => route.fulfill({
+    json: { ...data, current: 999, updatedAt: new Date().toISOString() },
+  }));
+  await loaded(page);
+  await expect(page.locator(".sn-demo")).toHaveText("LIVE UPDATES");
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[1920, 1080], [1024, 768], [390, 844], [320, 568], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    for (const value of ["999", "1,000"]) {
+      await expect(page.locator(".sn-count")).toHaveText(value);
+      const layout = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const core = box(".sn-core");
+        const centerX = core.left + core.width / 2, centerY = core.top + core.height / 2;
+        const withinDisk = [".sn-count", "#progress-title", ".sn-unit"].every(selector => {
+          const rect = box(selector);
+          const dx = Math.max(rect.right - centerX, centerX - rect.left);
+          const dy = Math.max(rect.bottom - centerY, centerY - rect.top);
+          return Math.hypot(dx, dy) < core.width / 2;
+        });
+        return {
+          withinDisk,
+          unclipped: document.documentElement.scrollWidth === innerWidth &&
+            document.documentElement.scrollHeight === innerHeight,
+          footerClear: core.bottom < box(".sn-progress").top,
+          labelsClear: box("#progress-title").bottom < box(".sn-count").top &&
+            box(".sn-count").bottom < box(".sn-unit").top,
+        };
+      });
+      expect(layout, `${value} at ${width}×${height}`).toEqual({
+        withinDisk: true, unclipped: true, footerClear: true, labelsClear: true,
+      });
+      await page.keyboard.press("Space");
+    }
+  }
+});
+
+test.describe("touch projector controls", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("pauses, resumes and toggles full screen without changing the count", async ({ page }) => {
+    await loaded(page);
+    const count = await page.locator(".sn-count").innerText();
+    await page.getByRole("button", { name: "Pause motion" }).tap();
+    await expect(page.locator("#supernova")).toHaveClass(/sn-paused/);
+    await page.getByRole("button", { name: "Resume motion" }).tap();
+    await expect(page.locator("#supernova")).not.toHaveClass(/sn-paused/);
+    await page.getByRole("button", { name: "Enter full screen" }).tap();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("supernova");
+    await page.getByRole("button", { name: "Exit full screen" }).tap();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await expect(page.locator(".sn-count")).toHaveText(count);
+    await expect(page.locator("#supernova")).not.toHaveAttribute("data-increment-phase");
+    await expect(page.getByRole("link", { name: "Open Snoothy on Untappd" }))
+      .toHaveAttribute("href", "https://untappd.com/user/Snoothy");
+  });
+});
+
 test("the public progress API is readable from the GitHub Pages origin", async ({ page }) => {
   await page.unroute(liveUrl);
   await page.goto("https://snoothy.github.io/1k-untappd/");
