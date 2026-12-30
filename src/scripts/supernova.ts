@@ -61,6 +61,7 @@ export function mountSupernova(root: HTMLElement): void {
     flare: null as number | null,
     increment: null as CounterIncrement | null,
     approachingGoal: false,
+    buildup: 0,
     dirty: true,
   };
   let pendingIncrement: { value: number; committed: boolean } | null = null;
@@ -82,6 +83,9 @@ export function mountSupernova(root: HTMLElement): void {
   function setCount(value: number) {
     state.count = value;
     const view = progressView(progress, value);
+    // Stay on the displayed step until the incoming star actually lands.
+    state.buildup = (state.preview || isConfirmed(progress)) && view.remaining > 0 && view.remaining <= 3
+      ? 4 - view.remaining : 0;
     count.textContent = view.current;
     count.setAttribute("aria-label", `${view.description}. Activate 10 times to replay the starburst.`);
     fill.style.width = `${view.percentage}%`;

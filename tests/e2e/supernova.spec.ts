@@ -243,6 +243,83 @@ test("backs off after failures and pauses while offline or hidden", async ({ pag
   await expect.poll(() => requests).toBe(beforeHidden + 1);
 });
 
+test("the idle particle field builds for the last three counts and clears at the goal", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  const start = Date.parse("2026-10-05T18:30:00Z");
+  let current = 996;
+  await page.unroute(liveUrl);
+  await page.route(liveUrl, route => route.fulfill({
+    json: { ...data, current, updatedAt: new Date(start + (current - 996) * 30_000).toISOString() },
+  }));
+  await page.clock.install({ time: new Date(start - 60_000) });
+  await page.clock.pauseAt(new Date(start));
+  await loaded(page);
+  await page.clock.runFor(100);
+  const root = page.locator("#supernova");
+  const counter = page.locator(".sn-count");
+  const canvas = page.locator(".sn-canvas");
+  // Measure visible Canvas pixels outside the limb, excluding the two bright contacts.
+  const density = () => canvas.evaluate((canvas: HTMLCanvasElement) => {
+    const core = document.querySelector<HTMLElement>(".sn-core")!;
+    const { width, height } = canvas;
+    const cx = core.offsetLeft, cy = core.offsetTop;
+    const innerRadius = core.offsetWidth * .55;
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
+    let lit = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] > 70 &&
+            (x - cx) ** 2 + (y - cy) ** 2 > innerRadius ** 2) lit++;
+      }
+    }
+    return lit;
+  });
+  await expect(counter).toHaveText("996");
+  const baseline = await density();
+  let previous = baseline;
+  for (current = 997; current <= 1000; current++) {
+    const incoming = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(30_100);
+    await (await incoming).finished();
+    await page.clock.runFor(100);
+    await expect(counter).toHaveText(String(current - 1));
+    await expect(root).not.toHaveClass(/sn-completed/);
+    // Advance in bounded steps so both the flight and its transient glow have ended.
+    const steps = current === 1000 ? 160 : 51;
+    for (let i = 0; i < steps; i++) await page.clock.fastForward(100);
+    await expect(counter).toHaveText(current.toLocaleString("en-US"));
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String(current));
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    if (current === 1000) {
+      await expect(root).toHaveClass(/sn-completed/);
+      expect(await density()).toBeLessThan(baseline * 1.3);
+      break;
+    }
+    await expect(root).not.toHaveClass(/sn-completed/);
+    const idle = await density();
+    await page.clock.runFor(600);
+    expect(Math.min(idle, await density()), `steady sparks at ${current}`).toBeGreaterThan(previous * 1.15);
+    previous = idle;
+    if (current === 999) {
+      await page.keyboard.press("Space");
+      await page.clock.runFor(100);
+      await expect(counter).toHaveText("997");
+      expect(await density()).toBeLessThan(idle * .7);
+      await page.keyboard.press("Space");
+      await page.clock.runFor(100);
+      await expect(counter).toHaveText("999");
+      expect(await density()).toBeGreaterThan(idle * .8);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(root).toHaveClass(/sn-paused/);
+      const still = await page.screenshot();
+      await page.clock.runFor(900);
+      expect((await page.screenshot()).equals(still)).toBe(true);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await expect(root).not.toHaveClass(/sn-paused/);
+    }
+  }
+});
+
 test("a live increment flies out, returns, and changes the number on impact", async ({ page }) => {
   let response = { ...data, current: 999, updatedAt: "2026-10-05T18:30:00Z" };
   await page.unroute(liveUrl);

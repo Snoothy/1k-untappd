@@ -12,6 +12,7 @@ export interface SupernovaFrame {
   flare: number | null;
   increment: CounterIncrement | null;
   approachingGoal: boolean;
+  buildup: number;
 }
 
 export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
@@ -175,6 +176,39 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
       r * (.31 + heat * .3), .73 + .2 * (1 - breath));
     const sweep = -.55 + t * .072;
     lens(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r, r * .135, .65);
+  }
+
+  // The last three steps gather the same sparks that scatter at the milestone.
+  // Each new group orbits faster. Earlier groups keep their phase across steps.
+  function orbitingSparks(t: number, level: number) {
+    const count = level === 1 ? 265 : level === 2 ? 560 : debris.length;
+    const scale = Math.max(.65, r / 345);
+    for (let i = 0; i < count; i++) {
+      const p = debris[i];
+      const energy = i / debris.length;
+      const orbit = p.a + t * (.13 + energy * .39) * (.78 + p.v * .21);
+      const hum = p.p + t * (2.8 + p.s + energy * 5);
+      const tremor = Math.sin(hum);
+      const angle = orbit + (.005 + .012 * energy) * tremor;
+      // Undulating streams cling to the rim, leaving the dark disk clear.
+      const wave = .5 + .5 * Math.sin(3 * orbit - t * .62 + p.drag * 12);
+      const distance = r * (1.055 + (.10 + p.v * p.v * .22) * (.32 + wave)
+        + (.012 + .022 * energy) * Math.sin(hum * 1.37));
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const x = cx + dx * distance, y = cy + dy * distance;
+      const alpha = visibility(y) * (.71 + .105 * level + .14 * tremor);
+      if (alpha <= 0 || x < -r * .1 || x > w + r * .1) continue;
+      const tail = r * (.015 + energy * .037) * (.55 + p.s * .75);
+      const width = scale * (.92 + p.s * .87);
+      // An amber wake and a hot tip aligned with the tangent to the orbit.
+      ctx.globalAlpha = alpha * .49;
+      line(x, y, x + dy * tail, y - dx * tail, "#ff8a22", width * .82);
+      ctx.globalAlpha = clamp(alpha);
+      line(x, y, x + dy * tail * .38, y - dx * tail * .38,
+        i % 3 ? "#ffcb68" : "#fff6cc", width);
+      if (i % 9 === 0) lens(x, y, r * (.042 + energy * .019), alpha);
+    }
+    ctx.globalAlpha = 1;
   }
 
   function shockwave(age: number, power: number, blue = false) {
@@ -401,7 +435,7 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
   }
   function draw(state: SupernovaFrame) {
     if (!w || !h || !r) return;
-    const { time, finale, increment, flare, approachingGoal } = state;
+    const { time, finale, increment, flare, approachingGoal, buildup } = state;
     const release = finale === null ? -1 : finale - 8.5;
     const charge = approachingGoal && increment ? smooth(.35, INCREMENT_IMPACT, increment.age) : 0;
     const impact = increment ? increment.age - INCREMENT_IMPACT : -1;
@@ -413,6 +447,7 @@ export function createSupernovaRenderer(canvas: HTMLCanvasElement) {
     ctx.clearRect(0, 0, w, h);
     starfield(time);
     corona(time, charge, heat);
+    if (buildup) orbitingSparks(time, buildup);
     if (charge > 0) implosion(time, charge);
     if (flare !== null) shockwave(flare, .85);
     celebration(release);

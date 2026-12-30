@@ -24,6 +24,8 @@ The header also has pause and full-screen buttons where supported. Space activat
 
 A preview is explicitly labelled **FINALE PREVIEW**. It does not modify data. Leaving the preview restores the most recently received real snapshot, including counts above the goal.
 
+At **997**, **998** and **999**, more embers gather around the eclipse and orbit faster between updates. Each step begins when the displayed count changes. The embers hold still when motion is paused and give way to the finale at **1,000**.
+
 Each confirmed increase launches a bright star from the solar corona. It curves outward, leaves a gold-and-white trail, then accelerates into the middle of the counter. The number advances on impact, with a white-hot pulse, expanding shockwaves and a shower of sparks. Reaching the goal starts the full finale at that same impact. Press **Space** to see the sequence in the finale preview.
 
 The flight lasts 2.2 seconds. New snapshots received in flight are combined into the latest confirmed value; identical readings never replay it. Corrections and recovery from demo data apply directly. Paused or reduced-motion displays update immediately, and pausing in flight settles on the latest real count.
