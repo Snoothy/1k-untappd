@@ -115,6 +115,83 @@ test("refreshes immediately and every 30 seconds, restoring the latest real coun
   await expect(page.locator(".sn-count")).toHaveText("1,043");
 });
 
+for (const motion of ["no-preference", "reduce"] as const) {
+  test(`a live goal crossed during finale preview is honored once on return (${motion})`, async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.emulateMedia({ reducedMotion: motion });
+    let response = { ...data, current: 999, updatedAt: "2026-10-05T18:30:00Z" };
+    await page.unroute(liveUrl);
+    await page.route(liveUrl, route => route.fulfill({ json: response }));
+    await page.clock.install({ time: new Date("2026-10-05T18:29:00Z") });
+    await page.clock.pauseAt(new Date("2026-10-05T18:30:00Z"));
+    await loaded(page);
+    await page.clock.runFor(100);
+    const root = page.locator("#supernova");
+    const counter = page.locator(".sn-count");
+    const source = page.locator(".sn-demo");
+    const bar = page.getByRole("progressbar");
+    await expect(counter).toHaveText("999");
+    await expect(source).toHaveText("LIVE UPDATES");
+
+    await page.keyboard.press("Space");
+    // Let the simulated count reach its goal and finish its own impact first.
+    await page.clock.runFor(11_200);
+    await expect(counter).toHaveText("1,000");
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    response = { ...response, current: 1001, updatedAt: "2026-10-05T18:30:30Z" };
+    const incoming = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(19_000);
+    await (await incoming).finished();
+    await page.clock.runFor(100);
+    await expect(source).toHaveText("FINALE PREVIEW");
+    await expect(counter).toHaveText("1,000");
+
+    // Only the finale draws a hollow radial gradient for the blast front.
+    // Observe it separately from the ordinary counter pulse, after preview has settled.
+    const blast = await page.locator(".sn-canvas").evaluateHandle((canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext("2d")!;
+      const gradient = ctx.createRadialGradient.bind(ctx);
+      const frames = { drawn: 0 };
+      ctx.createRadialGradient = (...args) => {
+        if (args[2] > 0) frames.drawn++;
+        return gradient(...args);
+      };
+      return frames;
+    });
+    await page.keyboard.press("Space");
+    await page.clock.runFor(80);
+    await expect(source).toHaveText("LIVE UPDATES");
+    await expect(counter).toHaveText("1,001");
+    await expect(root).toHaveClass(/sn-completed/);
+    await expect(bar).toHaveAttribute("aria-valuenow", "1000");
+    await expect(bar).toHaveAttribute("aria-valuetext", "1,001 of 1,000 unique beers");
+    expect(await root.getAttribute("data-increment-phase")).toBe(motion === "reduce" ? null : "impact");
+    expect(await blast.evaluate(frames => frames.drawn > 0)).toBe(motion === "no-preference");
+    await expect(page.locator(".sn-announcement")).toContainText("Legend unlocked.");
+    if (motion === "reduce") await expect(root).toHaveClass(/sn-paused/);
+    const still = motion === "reduce" ? await page.screenshot() : null;
+    await page.clock.runFor(2_600);
+    if (still) expect((await page.screenshot()).equals(still)).toBe(true);
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    const settledFrames = await blast.evaluate(frames => frames.drawn);
+    if (motion === "reduce") expect(settledFrames).toBe(0);
+
+    // An identical poll and another visit to preview must not replay the real finale.
+    const duplicate = page.waitForResponse(liveUrl);
+    await page.clock.fastForward(30_100);
+    await (await duplicate).finished();
+    await page.clock.runFor(100);
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await expect(counter).toHaveText("1,001");
+    await expect(root).not.toHaveAttribute("data-increment-phase");
+    expect(await blast.evaluate(frames => frames.drawn)).toBe(settledFrames);
+    await expect(page.locator(".sn-announcement")).not.toContainText("Legend unlocked.");
+  });
+}
+
 test("backs off after failures and pauses while offline or hidden", async ({ page, context }) => {
   let requests = 0;
   let fail = false;

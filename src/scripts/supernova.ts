@@ -56,7 +56,7 @@ export function mountSupernova(root: HTMLElement): void {
       !reduced.matches
         ? 8.5
         : (null as number | null),
-    preview: false,
+    preview: null as { liveCount: number } | null,
     count: progress.current,
     flare: null as number | null,
     increment: null as CounterIncrement | null,
@@ -140,13 +140,23 @@ export function mountSupernova(root: HTMLElement): void {
     pendingIncrement = null;
     state.increment = null;
   }
-  function applyLiveCount(value: number) {
-    const previous = state.count;
+  function applyLiveCount(value: number, beforePreview?: number) {
+    // The simulated counter can already show the goal when the real count crosses it.
+    const previous = beforePreview ?? state.count;
     if (value < progress.target) state.finale = null;
     setCount(value);
-    if (value > previous && isConfirmed(progress)) {
-      const crossedGoal = previous < progress.target && value >= progress.target;
-      if (crossedGoal) state.finale = state.paused || !renderer ? 11 : 8.5;
+    const increased = value > previous && isConfirmed(progress);
+    const crossedGoal = increased && previous < progress.target && value >= progress.target;
+    if (crossedGoal && renderer && !state.paused && !reduced.matches) {
+      state.finale = 8.5;
+      // Returning must show the latest value immediately, so start at impact.
+      if (beforePreview !== undefined) {
+        state.increment = { age: INCREMENT_IMPACT, angle: -0.55 + state.time * 0.072 };
+      }
+    }
+    if (beforePreview !== undefined && !crossedGoal) {
+      announcement.textContent = `Returned to progress: ${progressView(progress).description}.`;
+    } else if (increased) {
       announcement.textContent = `${progressView(progress, value).description}.${crossedGoal ? " Legend unlocked." : ""}`;
     }
   }
@@ -166,14 +176,14 @@ export function mountSupernova(root: HTMLElement): void {
   function finale() {
     cancelIncrement();
     if (state.preview) {
-      state.preview = false;
+      const { liveCount } = state.preview;
+      state.preview = null;
       state.finale = null;
       state.flare = null;
-      setCount(progress.current);
-      announcement.textContent = `Returned to progress: ${progressView(progress).description}.`;
+      applyLiveCount(progress.current, liveCount);
       startQueuedReplay();
     } else {
-      state.preview = true;
+      state.preview = { liveCount: state.count };
       state.finale = state.paused || !renderer ? 11 : 0;
       setCount(previewCount(progress.target, state.finale));
       announcement.textContent =
